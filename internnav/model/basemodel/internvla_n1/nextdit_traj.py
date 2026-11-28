@@ -255,6 +255,7 @@ class LuminaNextDiT2DModel(ModelMixin, ConfigMixin):
         self.head_dim = hidden_size // num_attention_heads
         self.scaling_factor = scaling_factor
         self.gradient_checkpointing = False
+        self._gradient_checkpointing_func = None
 
         self.caption_projection = PixArtAlphaTextProjection(in_features=cross_attention_dim, hidden_size=hidden_size)
         self.patch_embedder = LuminaPatchEmbed(
@@ -292,9 +293,23 @@ class LuminaNextDiT2DModel(ModelMixin, ConfigMixin):
 
         assert (hidden_size // num_attention_heads) % 4 == 0, "2d rope needs head dim to be divisible by 4"
 
-    def _set_gradient_checkpointing(self, module, value=False):
-        if hasattr(module, "gradient_checkpointing"):
+    def _set_gradient_checkpointing(self, module=None, value=False, enable=None, gradient_checkpointing_func=None):
+        if enable is not None:
+            self.gradient_checkpointing = enable
+            if enable and gradient_checkpointing_func is not None:
+                self._gradient_checkpointing_func = gradient_checkpointing_func
+            elif not enable:
+                self._gradient_checkpointing_func = None
+        elif isinstance(module, bool):
+            self.gradient_checkpointing = module
+            if module and callable(value):
+                self._gradient_checkpointing_func = value
+            elif not module:
+                self._gradient_checkpointing_func = None
+        elif module is not None and hasattr(module, "gradient_checkpointing"):
             module.gradient_checkpointing = value
+            if not value and hasattr(module, "_gradient_checkpointing_func"):
+                module._gradient_checkpointing_func = None
 
     def forward(
         self,
@@ -336,8 +351,7 @@ class LuminaNextDiT2DModel(ModelMixin, ConfigMixin):
 
                     return custom_forward
 
-                ckpt_kwargs: Dict[str, Any] = {"use_reentrant": False} if is_torch_version(">=", "1.11.0") else {}
-                hidden_states = torch.utils.checkpoint.checkpoint(
+                ckpt_args = (
                     create_custom_forward(layer),
                     hidden_states,
                     mask,
@@ -346,8 +360,12 @@ class LuminaNextDiT2DModel(ModelMixin, ConfigMixin):
                     encoder_mask,
                     temb,
                     cross_attention_kwargs,
-                    **ckpt_kwargs,
                 )
+                if self._gradient_checkpointing_func is not None:
+                    hidden_states = self._gradient_checkpointing_func(*ckpt_args)
+                else:
+                    ckpt_kwargs: Dict[str, Any] = {"use_reentrant": False} if is_torch_version(">=", "1.11.0") else {}
+                    hidden_states = torch.utils.checkpoint.checkpoint(*ckpt_args, **ckpt_kwargs)
             else:
                 hidden_states = layer(
                     hidden_states,
