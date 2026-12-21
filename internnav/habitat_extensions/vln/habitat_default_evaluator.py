@@ -8,6 +8,7 @@ sys.path.append('./src/diffusion-policy')
 import internnav.env.utils.habitat_extensions.measures  # noqa: F401
 from internnav.configs.evaluator import EvalCfg
 from internnav.evaluator import DistributedEvaluator, Evaluator
+from internnav.habitat_extensions.metrics import navigation_metric_means
 
 try:
     import habitat
@@ -141,13 +142,4 @@ class HabitatDefaultEvaluator(DistributedEvaluator):
         oss_all = global_metrics["oss"]
         nes_all = global_metrics["nes"]
 
-        # avoid /0 if no episodes
-        denom = max(len(sucs_all), 1)
-
-        return {
-            "sucs_all": float(sucs_all.mean().item()) if denom > 0 else 0.0,
-            "spls_all": float(spls_all.mean().item()) if denom > 0 else 0.0,
-            "oss_all": float(oss_all.mean().item()) if denom > 0 else 0.0,
-            "nes_all": float(nes_all.mean().item()) if denom > 0 else 0.0,
-            # "length" will be filled by base class
-        }
+        return navigation_metric_means(sucs=sucs_all, spls=spls_all, oss=oss_all, nes=nes_all)

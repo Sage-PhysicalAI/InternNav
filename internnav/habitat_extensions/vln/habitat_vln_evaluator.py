@@ -33,6 +33,7 @@ from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
 
 from internnav.configs.evaluator import EvalCfg
 from internnav.evaluator import DistributedEvaluator, Evaluator
+from internnav.habitat_extensions.metrics import navigation_metric_means
 from internnav.habitat_extensions.vln.utils import (
     get_axis_align_matrix,
     get_intrinsic_matrix,
@@ -208,9 +209,6 @@ class HabitatVLNEvaluator(DistributedEvaluator):
         oss_all = global_metrics["oss"]
         nes_all = global_metrics["nes"]
 
-        # avoid /0 if no episodes
-        denom = max(len(sucs_all), 1)
-
         # clean NaN in spls, treat as 0.0
         torch.nan_to_num(spls_all, nan=0.0, posinf=0.0, neginf=0.0, out=spls_all)
 
@@ -218,19 +216,9 @@ class HabitatVLNEvaluator(DistributedEvaluator):
         nes_finite_mask = torch.isfinite(nes_all)
         nes_all = nes_all[nes_finite_mask]
 
-        result_all = {
-            "sucs_all": float(sucs_all.mean().item()) if denom > 0 else 0.0,
-            "spls_all": float(spls_all.mean().item()) if denom > 0 else 0.0,
-            "oss_all": float(oss_all.mean().item()) if denom > 0 else 0.0,
-            "nes_all": float(nes_all.mean().item()) if denom > 0 else 0.0,
-            # "length" will be filled by base class
-        }
-
-        if "ndtws" in global_metrics:
-            ndtws_all = global_metrics["ndtws"]
-            result_all["ndtws_all"] = float(ndtws_all.mean().item()) if denom > 0 else 0.0
-
-        return result_all
+        return navigation_metric_means(
+            sucs=sucs_all, spls=spls_all, oss=oss_all, nes=nes_all, ndtws=global_metrics.get("ndtws")
+        )
 
     def parse_actions(self, output):
         action_patterns = '|'.join(re.escape(action) for action in self.actions2idx)
